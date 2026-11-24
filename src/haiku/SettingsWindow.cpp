@@ -56,8 +56,10 @@
 
 #include "Colors.h"
 #include "Controls.h"
+#include "Messages.h"
 #include "MidiActionTable.h"
 #include "Settings.h"
+#include "Strings.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "SettingsWindow"
@@ -76,11 +78,6 @@ enum : uint32 {
 
 static const char* kFrameName = "settings frame";
 static const int kSampleRates[] = { 44100, 48000, 88200, 96000 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 /** Everything the window shows, so Revert and Defaults can restore it. */
 struct SettingsValues {
@@ -141,31 +138,6 @@ struct SettingsValues {
 	}
 };
 
-static BMenuField* menuField( const char* sName, const char* sLabel,
-							  std::initializer_list<const char*> items, uint32 what )
-{
-	BPopUpMenu* pMenu = new BPopUpMenu( sName );
-	int32 nIndex = 0;
-	for ( const char* sItem : items ) {
-		BMessage* pMessage = new BMessage( what );
-		pMessage->AddInt32( "index", nIndex++ );
-		pMenu->AddItem( new BMenuItem( sItem, pMessage ) );
-	}
-	return new BMenuField( sName, sLabel, pMenu );
-}
-
-static int32 markedIndex( BMenuField* pField )
-{
-	return pField->Menu()->IndexOf( pField->Menu()->FindMarked() );
-}
-
-static void mark( BMenuField* pField, int32 nIndex )
-{
-	if ( BMenuItem* pItem = pField->Menu()->ItemAt( nIndex ) ) {
-		pItem->SetMarked( true );
-	}
-}
-
 SettingsWindow::SettingsWindow()
 	: BWindow( Settings::frame( kFrameName, BRect( 0, 0, 480, 420 ) ), B_TRANSLATE( "Hydrogen settings" ),
 			   B_TITLED_WINDOW, B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE )
@@ -188,7 +160,7 @@ SettingsWindow::SettingsWindow()
 			.Add( m_pRevert )
 			.AddGlue()
 		.End();
-	if ( ! Settings::get().HasRect( kFrameName ) ) {
+	if ( ! Settings::hasFrame( kFrameName ) ) {
 		CenterOnScreen();
 	}
 
@@ -716,7 +688,7 @@ void SettingsWindow::MessageReceived( BMessage* pMessage )
 	case kMsgRevert:
 		apply( *m_pOriginal );
 		break;
-	case 'Hset':	// File > Settings… while open: come to the front
+	case kMsgSettings:	// File > Settings… while open: come to the front
 		Activate();
 		return;
 	case kMsgDefaults: {

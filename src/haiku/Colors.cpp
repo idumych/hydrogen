@@ -25,6 +25,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include <GradientLinear.h>
+#include <View.h>
+
 #include <core/Basics/Note.h>
 #include <core/Preferences/Preferences.h>
 #include <core/Preferences/Theme.h>
@@ -42,13 +45,12 @@ static bool sValid = false;
 
 Source source()
 {
-	return Settings::get().GetBool( kSourceName, false ) ? Source::System : Source::Hydrogen;
+	return Settings::getBool( kSourceName, false ) ? Source::System : Source::Hydrogen;
 }
 
 void setSource( Source newSource )
 {
-	Settings::get().RemoveName( kSourceName );
-	Settings::get().AddBool( kSourceName, newSource == Source::System );
+	Settings::setBool( kSourceName, newSource == Source::System );
 	invalidate();
 }
 
@@ -253,6 +255,15 @@ rgb_color noteColor( float fVelocity )
 		return mix( c.noteHalf, c.noteDefault, ( fVelocity - 0.5f ) / 0.3f );
 	}
 	return mix( c.noteZero, c.noteHalf, std::max( 0.0f, fVelocity ) / 0.5f );
+}
+
+void fillGradient( BView* pView, BRect rect, rgb_color color )
+{
+	BGradientLinear gradient( rect.LeftTop(), rect.LeftBottom() );
+	gradient.AddColor( darker( color, 130 ), 0 );
+	gradient.AddColor( lighter( color, 130 ), 127 );
+	gradient.AddColor( darker( color, 130 ), 255 );
+	pView->FillRect( rect, gradient );
 }
 
 };

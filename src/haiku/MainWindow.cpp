@@ -69,6 +69,7 @@
 #include "Autosave.h"
 #include "Colors.h"
 #include "DrumkitWindow.h"
+#include "EffectWindow.h"
 #include "ExportWindows.h"
 #include "Messages.h"
 #include "MidiLearn.h"
@@ -77,10 +78,12 @@
 #include "PatternEditor.h"
 #include "PropertiesWindow.h"
 #include "Rack.h"
+#include "SampleEditor.h"
 #include "Settings.h"
 #include "SettingsWindow.h"
 #include "SongActions.h"
 #include "SongEditor.h"
+#include "Strings.h"
 #include "TransportBar.h"
 #include "UndoStack.h"
 
@@ -93,6 +96,29 @@ static const char* kFrameName = "main window frame";
 static const char* kSplitName = "main window split";
 static const char* kRackHiddenName = "rack hidden";
 
+/** The save panel's choice as a path, with @a sSuffix added when missing.
+ * The panel only asked about replacing the name as typed, so an existing
+ * file under the completed name is asked about here. False: don't save. */
+static bool savePath( const entry_ref& dir, BString sName, const BString& sSuffix, const char* sTitle,
+					  BPath* pPath )
+{
+	const bool bAdded = ! sName.IEndsWith( sSuffix );
+	if ( bAdded ) {
+		sName << sSuffix;
+	}
+	pPath->SetTo( &dir );
+	pPath->Append( sName );
+	if ( ! bAdded || ! BEntry( pPath->Path() ).Exists() ) {
+		return true;
+	}
+	BString sText( B_TRANSLATE( "The file \"%file%\" already exists. Do you want to replace it?" ) );
+	sText.ReplaceFirst( "%file%", sName );
+	BAlert* pAlert = new BAlert( sTitle, sText, B_TRANSLATE( "Cancel" ), B_TRANSLATE( "Replace" ), nullptr,
+								 B_WIDTH_AS_USUAL, B_WARNING_ALERT );
+	pAlert->SetShortcut( 0, B_ESCAPE );
+	return pAlert->Go() == 1;
+}
+
 /** Folders and .h2drumkit files, for Drumkit > Import. */
 class DrumkitFileFilter : public BRefFilter
 {
@@ -102,16 +128,6 @@ public:
 		return pNode->IsDirectory() || BString( pRef->name ).IEndsWith( ".h2drumkit" );
 	}
 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
-static QString toQString( const BString& s )
-{
-	return QString::fromUtf8( s.String() );
-}
 
 /** Shows folders and Hydrogen songs in the open panel. */
 class SongFilter : public BRefFilter
@@ -156,7 +172,7 @@ MainWindow::MainWindow()
 	m_pSongEditor = new SongEditor();
 	m_pPatternEditor = new PatternEditor();
 	m_pRack = new Rack();
-	if ( Settings::get().GetBool( kRackHiddenName, false ) ) {
+	if ( Settings::getBool( kRackHiddenName, false ) ) {
 		m_pRack->Hide();
 	}
 
@@ -167,10 +183,10 @@ MainWindow::MainWindow()
 			.Add( m_pPatternEditor )
 			.Add( m_pRack )
 		.End();
-	float fWeight;
-	for ( int32 i = 0; i < 2; i++ ) {
-		if ( Settings::get().FindFloat( kSplitName, i, &fWeight ) == B_OK && fWeight > 0 ) {
-			m_pSplitView->SetItemWeight( i, fWeight, false );
+	const std::vector<float> weights = Settings::getFloats( kSplitName );
+	for ( int32 i = 0; i < 2 && i < (int32) weights.size(); i++ ) {
+		if ( weights[ i ] > 0 ) {
+			m_pSplitView->SetItemWeight( i, weights[ i ], false );
 		}
 	}
 
@@ -179,7 +195,7 @@ MainWindow::MainWindow()
 		.Add( m_pTransportBar )
 		.Add( m_pSplitView );
 
-	if ( ! Settings::get().HasRect( kFrameName ) ) {
+	if ( ! Settings::hasFrame( kFrameName ) ) {
 		CenterOnScreen();
 	}
 
@@ -187,10 +203,11 @@ MainWindow::MainWindow()
 	updateRecentMenu();
 	updateUndoItems();
 	PatternActions::setObserver( BMessenger( this ) );
+	UndoStack::get().setOwner( this );
 
 	// A new window is hidden and its looper starts with the first Show():
 	// Hide() + Show() starts it while keeping it hidden.
-	const bool bMixerShown = Settings::get().GetBool( "mixer shown", false );
+	const bool bMixerShown = Settings::getBool( "mixer shown", false );
 	m_pMixer = new MixerWindow();
 	m_pMixer->Hide();
 	m_pMixer->Show();
@@ -206,6 +223,7 @@ MainWindow::MainWindow()
 
 MainWindow::~MainWindow()
 {
+	UndoStack::get().setOwner( nullptr );
 	delete m_pPollRunner;
 	delete m_pOpenPanel;
 	delete m_pSavePanel;
@@ -756,12 +774,12 @@ void MainWindow::pollCore()
 	if ( bEditors || bSong ) {
 		m_pSongEditor->refresh();
 	}
-	if ( bEditors || bTitle ) {
-		// Kit loaded, instrument selected or replaced, song changed.
-		bComponents = true;
-	}
 	if ( bComponents ) {
 		m_pRack->rebuildComponents();
+	}
+	else if ( bEditors || bTitle ) {
+		// Kit loaded, instrument selected or replaced, song changed.
+		m_pRack->syncComponents();
 	}
 	// Kit loaded, song changed, selection moved: the mixer redoes its strips.
 	if ( bTitle || bComponents ) {
@@ -925,11 +943,10 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 			 pMessage->FindString( "name", &sName ) != B_OK ) {
 			break;
 		}
-		if ( ! sName.IEndsWith( ".ly" ) ) {
-			sName << ".ly";
+		BPath path;
+		if ( ! savePath( dir, sName, ".ly", B_TRANSLATE( "Export LilyPond file" ), &path ) ) {
+			break;
 		}
-		BPath path( &dir );
-		path.Append( sName );
 		const QString sFile = toQString( path.Path() );
 		if ( pHydrogen->getAudioEngine()->getState() == AudioEngine::State::Playing ) {
 			pHydrogen->sequencerStop();
@@ -1007,12 +1024,11 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 		entry_ref dir;
 		BString sName;
 		if ( pMessage->FindRef( "directory", &dir ) == B_OK && pMessage->FindString( "name", &sName ) == B_OK ) {
-			if ( ! sName.IEndsWith( toBString( Filesystem::sDrumkitSuffix ) ) ) {
-				sName << toBString( Filesystem::sDrumkitSuffix );
+			BPath path;
+			if ( savePath( dir, sName, toBString( Filesystem::sDrumkitSuffix ), B_TRANSLATE( "Drumkit" ),
+						   &path ) ) {
+				exportDrumkit( path.Path() );
 			}
-			BPath path( &dir );
-			path.Append( sName );
-			exportDrumkit( path.Path() );
 		}
 		break;
 	}
@@ -1172,16 +1188,17 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 		}
 		break;
 	}
-	case kMsgSaveAndThen: {
-		BMessage then;
-		if ( pMessage->FindMessage( "then", &then ) == B_OK ) {
-			PostMessage( &then );
-		}
-		break;
-	}
 	case kMsgSaveSong:
 		saveSong();
 		break;
+	case kMsgPushUndo: {
+		UndoCommand* pCommand = nullptr;
+		if ( pMessage->FindPointer( "command", (void**) &pCommand ) == B_OK && pCommand != nullptr ) {
+			UndoStack::get().push( std::unique_ptr<UndoCommand>( pCommand ) );
+			updateUndoItems();
+		}
+		break;
+	}
 	case kMsgSaveSongAs:
 		showSavePanel( nullptr );
 		break;
@@ -1192,12 +1209,12 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 			 pMessage->FindString( "name", &sName ) != B_OK ) {
 			break;
 		}
-		const BString sSuffix = toBString( Filesystem::sSongSuffix );
-		if ( ! sName.IEndsWith( sSuffix ) ) {
-			sName << sSuffix;
+		BPath path;
+		if ( ! savePath( dir, sName, toBString( Filesystem::sSongSuffix ), B_TRANSLATE( "Save" ), &path ) ) {
+			delete m_pAfterSave;
+			m_pAfterSave = nullptr;
+			break;
 		}
-		BPath path( &dir );
-		path.Append( sName );
 		const auto pBefore = Hydrogen::get_instance()->getSong();
 		const QString sOldPath = pBefore != nullptr ? pBefore->getPath() : QString();
 		if ( ! CoreActionController::saveSongAs( toQString( path.Path() ), false ) ) {
@@ -1209,12 +1226,11 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 			m_pAfterSave = nullptr;
 			break;
 		}
-		// The autosave of the untitled song would otherwise come back
-		// with the next new song (upstream removes it too); the new file's
-		// own is obsolete now.
-		if ( sOldPath.isEmpty() || sOldPath == Filesystem::emptyPath( Filesystem::Artifact::Song ) ) {
-			Autosave::remove( Filesystem::emptyPath( Filesystem::Artifact::Song ) );
-		}
+		// The old song's autosave holds what is now in the new file and
+		// would be offered back when the old song is opened (for the
+		// untitled song: with the next new song); the new file's own is
+		// obsolete too.
+		Autosave::remove( sOldPath.isEmpty() ? Filesystem::emptyPath( Filesystem::Artifact::Song ) : sOldPath );
 		Autosave::remove( toQString( path.Path() ) );
 		m_sLastAutosave = QString();
 		BPath parent;
@@ -1228,11 +1244,16 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 		}
 		break;
 	}
-	case B_CANCEL:
+	case B_CANCEL: {
 		// The save panel was closed without saving: drop what was to follow.
-		delete m_pAfterSave;
-		m_pAfterSave = nullptr;
+		// Other panels send this too when they hide, also after a choice.
+		BFilePanel* pSource = nullptr;
+		if ( pMessage->FindPointer( "source", (void**) &pSource ) == B_OK && pSource == m_pSavePanel ) {
+			delete m_pAfterSave;
+			m_pAfterSave = nullptr;
+		}
 		break;
+	}
 
 	case kMsgShowMixer:
 		if ( m_pMixer->Lock() ) {
@@ -1252,8 +1273,7 @@ void MainWindow::MessageReceived( BMessage* pMessage )
 		else {
 			m_pRack->Hide();
 		}
-		Settings::get().RemoveName( kRackHiddenName );
-		Settings::get().AddBool( kRackHiddenName, m_pRack->IsHidden() );
+		Settings::setBool( kRackHiddenName, m_pRack->IsHidden() );
 		break;
 	case kMsgFullScreen: {
 		static BRect sNormalFrame;
@@ -1434,6 +1454,28 @@ bool MainWindow::QuitRequested()
 	if ( ! handleUnsavedChanges( &then ) ) {
 		return false;
 	}
+	// The app quits with this window and would close the others unasked:
+	// unapplied sample edits, a running export. Only the app's own windows,
+	// not file panels.
+	for ( int32 i = be_app->CountWindows() - 1; i >= 0; i-- ) {
+		BWindow* pWindow = be_app->WindowAt( i );
+		if ( dynamic_cast<SampleEditorWindow*>( pWindow ) == nullptr &&
+			 dynamic_cast<ExportSongWindow*>( pWindow ) == nullptr &&
+			 dynamic_cast<SettingsWindow*>( pWindow ) == nullptr &&
+			 dynamic_cast<EffectWindow*>( pWindow ) == nullptr ) {
+			continue;
+		}
+		// Busy windows may be waiting for this thread (UndoStack::push()):
+		// then quit another time.
+		if ( pWindow->LockWithTimeout( 500000 ) != B_OK ) {
+			return false;
+		}
+		if ( ! pWindow->QuitRequested() ) {
+			pWindow->Unlock();
+			return false;
+		}
+		pWindow->Quit();
+	}
 
 	Settings::setFrame( kFrameName, Frame() );
 	// The mixer only hides when closed: quit it here, keeping its state.
@@ -1442,10 +1484,7 @@ bool MainWindow::QuitRequested()
 		m_pMixer->Quit();
 		m_pMixer = nullptr;
 	}
-	Settings::get().RemoveName( kSplitName );
-	for ( int32 i = 0; i < 2; i++ ) {
-		Settings::get().AddFloat( kSplitName, m_pSplitView->ItemWeight( i ) );
-	}
+	Settings::setFloats( kSplitName, { m_pSplitView->ItemWeight( 0 ), m_pSplitView->ItemWeight( 1 ) } );
 	Settings::save();
 	return true;
 }

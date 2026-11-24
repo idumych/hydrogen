@@ -23,7 +23,8 @@
 #ifndef HAIKU_SETTINGS_H
 #define HAIKU_SETTINGS_H
 
-#include <Message.h>
+#include <vector>
+
 #include <Path.h>
 #include <Rect.h>
 
@@ -40,7 +41,15 @@ namespace Settings
 	BPath userDataDirectory();
 	BPath logFile();
 
-	BMessage& get();
+	// Every window thread reads and writes these, so they go through
+	// functions that lock rather than a shared BMessage.
+	bool getBool( const char* sName, bool bFallback );
+	void setBool( const char* sName, bool bValue );
+	int32 getInt32( const char* sName, int32 nFallback );
+	void setInt32( const char* sName, int32 nValue );
+	std::vector<float> getFloats( const char* sName );
+	void setFloats( const char* sName, const std::vector<float>& values );
+	bool hasFrame( const char* sName );
 	void save();
 
 	/** The stored frame for @a name if it fits on screen, else @a fallback. */

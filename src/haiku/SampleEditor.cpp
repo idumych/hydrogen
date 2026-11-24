@@ -63,8 +63,10 @@
 #include <core/Sampler/Sampler.h>
 
 #include "Colors.h"
+#include "Messages.h"
 #include "Settings.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -82,7 +84,7 @@ enum : uint32 {
 	kMsgCrispness = 'SEcr',
 	kMsgEnvelope = 'SEen',
 	kMsgZoom = 'SEzo',
-	kMsgPlay = 'SEpl',
+	kMsgPlaySample = 'SEpl',
 	kMsgPlayOriginal = 'SEpo',
 	kMsgRevert = 'SErv',
 	kMsgApply = 'SEap',
@@ -138,11 +140,6 @@ static int indexForLength( const Sample::Rubberband& rubberband )
 	return 0;
 }
 
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
 static rgb_color markerColor( Marker marker )
 {
 	switch ( marker ) {
@@ -169,22 +166,13 @@ static long long markerFrame( const Sample::Loops& loops, Marker marker )
 	}
 }
 
-static void fillGradient( BView* pView, BRect rect, rgb_color color )
-{
-	BGradientLinear gradient( rect.LeftTop(), rect.LeftBottom() );
-	gradient.AddColor( Colors::darker( color, 130 ), 0 );
-	gradient.AddColor( Colors::lighter( color, 130 ), 127 );
-	gradient.AddColor( Colors::darker( color, 130 ), 255 );
-	pView->FillRect( rect, gradient );
-}
-
 /** Upstream's WaveDisplay: gradient, border, dotted centre line and the
  * peaks of @a pData (max/min per column) in @a rect. */
 static void drawWave( BView* pView, BRect rect, const float* pData, long long nFrames,
 					  float fGain, rgb_color background )
 {
 	const EditorColors& c = Colors::get();
-	fillGradient( pView, rect, background );
+	Colors::fillGradient( pView, rect, background );
 	pView->SetHighColor( 0, 0, 0 );
 	pView->StrokeRect( rect );
 	const float fCenter = std::floor( rect.top + rect.Height() / 2 );
@@ -444,7 +432,7 @@ void DetailView::Draw( BRect )
 	const int nHalf = kDetailWidth / 2;
 	for ( int nChannel = 0; nChannel < 2; nChannel++ ) {
 		const BRect r = rects[ nChannel ];
-		fillGradient( this, r, layerBackground() );
+		Colors::fillGradient( this, r, layerBackground() );
 		SetHighColor( 0, 0, 0 );
 		StrokeRect( r );
 		if ( pSample == nullptr ) {
@@ -881,7 +869,7 @@ SampleEditorWindow::SampleEditorWindow( std::shared_ptr<Instrument> pInstrument,
 	m_pEnvelopeMenu->SetToolTip( B_TRANSLATE( "Click to add a point, right-click to remove one" ) );
 	m_pTargetView = new TargetView( this );
 
-	m_pPlay = new BButton( "play", B_TRANSLATE( "Play" ), new BMessage( kMsgPlay ) );
+	m_pPlay = new BButton( "play", B_TRANSLATE( "Play" ), new BMessage( kMsgPlaySample ) );
 	m_pPlayOriginal = new BButton( "play original", B_TRANSLATE( "Play original" ), new BMessage( kMsgPlayOriginal ) );
 	m_pRevert = new BButton( "revert", B_TRANSLATE( "Revert" ), new BMessage( kMsgRevert ) );
 	m_pApply = new BButton( "apply", B_TRANSLATE( "Apply" ), new BMessage( kMsgApply ) );
@@ -1158,7 +1146,7 @@ void SampleEditorWindow::apply()
 	auto pComponent = pNew->getComponent( m_nComponent );
 	pNew->setSample( pComponent, pComponent->getLayer( m_nLayer ), pSample, Event::Trigger::Suppress );
 	UndoStack::get().push( SongActions::replaceInstrument( pNew, m_pInstrument, B_TRANSLATE( "edit sample" ) ) );
-	m_owner.SendMessage( 'Hped' );
+	m_owner.SendMessage( kMsgPatternEdited );
 	bind();
 	m_pPreview = pSample;
 	m_applied = m_edit;
@@ -1390,7 +1378,7 @@ void SampleEditorWindow::MessageReceived( BMessage* pMessage )
 	case kMsgUpdate:
 		updatePreview();
 		break;
-	case kMsgPlay:
+	case kMsgPlaySample:
 	case kMsgPlayOriginal: {
 		const bool bOriginal = pMessage->what == kMsgPlayOriginal;
 		const bool bWasSame = m_bPlaying && m_bPlayingOriginal == bOriginal;

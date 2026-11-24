@@ -23,9 +23,12 @@
 #ifndef HAIKU_MIXER_H
 #define HAIKU_MIXER_H
 
+#include <memory>
 #include <vector>
 
 #include <Window.h>
+
+namespace H2Core { class Instrument; class Song; }
 
 class BGroupView;
 class BMessageRunner;
@@ -41,6 +44,13 @@ enum : uint32 {
 	kMsgMixerMaster = 'MXms',		///< master settings changed
 	kMsgMixerNotes = 'MXnr',		///< "strip" int32s: notes started on these strips
 };
+
+/** For windows other than the main one, which swaps the song, its kit
+ * and the kit's instruments under the audio engine's lock: copies taken
+ * under that lock. */
+std::shared_ptr<H2Core::Song> lockedSong();
+std::shared_ptr<H2Core::Instrument> lockedInstrument( int nIndex );
+int lockedInstrumentCount();
 
 /** The mixer window (upstream's Mixer): one strip per instrument, the
  * effects slots and the master section. Peaks are polled every 50 ms;

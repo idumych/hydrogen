@@ -48,7 +48,6 @@ public:
 
 	/** nullptr: the control isn't MIDI operable. */
 	void setMidiAction( std::shared_ptr<MidiAction> pAction );
-	const std::shared_ptr<MidiAction>& midiAction() const { return m_pMidiAction; }
 
 protected:
 	/** Shift+click: opens the learn window. True if it was one. */

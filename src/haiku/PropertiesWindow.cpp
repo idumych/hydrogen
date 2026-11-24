@@ -40,13 +40,16 @@
 #	include <private/interface/Spinner.h>
 #endif
 
+#include <core/AudioEngine/AudioEngine.h>
 #include <core/Basics/PatternList.h>
 #include <core/Basics/Song.h>
 #include <core/Hydrogen.h>
 #include <core/License.h>
 
 #include "LicenseField.h"
+#include "Messages.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -58,22 +61,16 @@ enum : uint32 {
 	kMsgApply = 'PWap',
 };
 
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
-static QString toQString( const char* s )
-{
-	return QString::fromUtf8( s );
-}
-
 PropertiesWindow::PropertiesWindow( int nPattern, BRect parentFrame, BMessenger owner )
 	: BWindow( BRect( 0, 0, 420, 360 ),
 			   nPattern < 0 ? B_TRANSLATE( "Song properties" ) : B_TRANSLATE( "Pattern properties" ),
 			   B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_NOT_ZOOMABLE )
-	, m_nPattern( nPattern ), m_owner( owner )
+	, m_owner( owner )
 {
+	m_pSong = Hydrogen::get_instance()->getSong();
+	if ( nPattern >= 0 && m_pSong != nullptr ) {
+		m_pPattern = m_pSong->getPatternList()->get( nPattern );
+	}
 	const SongActions::Properties p = nPattern < 0 ? SongActions::songProperties()
 												   : SongActions::patternProperties( nPattern );
 
@@ -140,8 +137,6 @@ void PropertiesWindow::MessageReceived( BMessage* pMessage )
 		m_pLicense->chosen( pMessage );
 		break;
 	case kMsgApply: {
-		SongActions::Properties p = m_nPattern < 0 ? SongActions::songProperties()
-												   : SongActions::patternProperties( m_nPattern );
 		BString sName( m_pName->Text() );
 		if ( sName.Trim().IsEmpty() ) {
 			( new BAlert( B_TRANSLATE( "Properties" ), B_TRANSLATE( "Please enter a name." ),
@@ -149,11 +144,24 @@ void PropertiesWindow::MessageReceived( BMessage* pMessage )
 			m_pName->MakeFocus( true );
 			return;
 		}
+		// The main window's thread changes the song under this lock.
+		auto pAudioEngine = Hydrogen::get_instance()->getAudioEngine();
+		pAudioEngine->lock( RIGHT_HERE );
+		// Another song opened or the pattern deleted meanwhile: there's
+		// nothing left to apply these to.
+		const int nPattern = m_pPattern != nullptr && m_pSong != nullptr
+			? m_pSong->getPatternList()->index( m_pPattern ) : -1;
+		if ( Hydrogen::get_instance()->getSong() != m_pSong || ( m_pPattern != nullptr && nPattern < 0 ) ) {
+			pAudioEngine->unlock();
+			Quit();
+			return;
+		}
+		SongActions::Properties p = m_pPattern == nullptr ? SongActions::songProperties()
+														  : SongActions::patternProperties( nPattern );
 		p.sName = toQString( sName );
-		if ( m_nPattern >= 0 ) {
+		if ( m_pPattern != nullptr ) {
 			// Pattern names are unique within a song.
-			auto pSong = Hydrogen::get_instance()->getSong();
-			p.sName = pSong->getPatternList()->findUnusedPatternName( p.sName, m_nPattern );
+			p.sName = m_pSong->getPatternList()->findUnusedPatternName( p.sName, nPattern );
 		}
 		p.nVersion = m_pVersion->Value();
 		p.sAuthor = toQString( m_pAuthor->Text() );
@@ -165,9 +173,13 @@ void PropertiesWindow::MessageReceived( BMessage* pMessage )
 				p.tags << sTag.trimmed();
 			}
 		}
-		UndoStack::get().push( m_nPattern < 0 ? SongActions::setSongProperties( p )
-											  : SongActions::setPatternProperties( m_nPattern, p ) );
-		m_owner.SendMessage( 'Hped' );	// the Edit menu's undo label
+		auto pCommand = m_pPattern == nullptr ? SongActions::setSongProperties( m_pSong, p )
+											  : SongActions::setPatternProperties( m_pSong, m_pPattern, p );
+		pAudioEngine->unlock();
+		// Unlocked: the command runs on the main window's thread, which
+		// takes the lock itself.
+		UndoStack::get().push( std::move( pCommand ) );
+		m_owner.SendMessage( kMsgPatternEdited );	// the Edit menu's undo label
 		Quit();
 		break;
 	}

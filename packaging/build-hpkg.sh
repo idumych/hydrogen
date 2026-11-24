@@ -39,7 +39,7 @@ mkdir -p "$BUILD"
 	-DWANT_CPPUNIT=ON \
 	-DCMAKE_EXE_LINKER_FLAGS=-s \
 	-DCMAKE_SHARED_LINKER_FLAGS=-s >/dev/null)
-make -C "$BUILD" -j"$JOBS" Hydrogen tests h2cli translations
+make -C "$BUILD" -j"$JOBS" Hydrogen tests h2cli h2undotest translations
 grep -q "^#define H2_SYS_PATH \"/boot/system/data/hydrogen\"" "$BUILD/src/core/config.h" || {
 	echo "build-hpkg: the core's data path isn't /boot/system/data/hydrogen" >&2; exit 1; }
 
@@ -49,6 +49,8 @@ grep -q "^#define H2_SYS_PATH \"/boot/system/data/hydrogen\"" "$BUILD/src/core/c
 # in five (upstream skips it on its CI VMs), and on its own it passes.
 DRIFT=MidiDriverTest::testMidiClockDrift
 (cd "$BUILD/src/tests" && ./tests --exclude $DRIFT && ./tests $DRIFT)
+# The GUI's undo commands against the core, on a demo song.
+H2_SYS_DATA="$ROOT/data" "$BUILD/src/haiku/h2undotest" "$ROOT/data/demo_songs/GM_kit_demo1.h2song"
 
 # 2. Package tree, relative to the install location (/boot/system)
 CORE=$(cd "$BUILD/src/core" && ls libhydrogen-core-*.so)

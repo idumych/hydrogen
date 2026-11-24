@@ -52,6 +52,7 @@
 #include "Controls.h"
 #include "Mixer.h"
 #include "Settings.h"
+#include "Strings.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "EffectWindow"
@@ -68,11 +69,6 @@ enum : uint32 {
 
 static const float kColumnWidth = 64;
 static const float kFaderHeight = 140;
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 /** Upstream's value display: more decimals for small values. */
 static BString formatValue( float fValue )
@@ -264,7 +260,7 @@ void EffectWindow::setPlugin( int nFX, const BString& sFile, const BString& sLab
 {
 #ifdef H2CORE_HAVE_LADSPA
 	auto pHydrogen = Hydrogen::get_instance();
-	auto pSong = pHydrogen->getSong();
+	auto pSong = lockedSong();
 	if ( pSong == nullptr ) {
 		return;
 	}
@@ -335,7 +331,7 @@ EffectWindow::EffectWindow( int nFX, BMessenger mixer )
 std::shared_ptr<LadspaFX> EffectWindow::effect() const
 {
 #ifdef H2CORE_HAVE_LADSPA
-	auto pSong = Hydrogen::get_instance()->getSong();
+	auto pSong = lockedSong();
 	if ( pSong != nullptr ) {
 		return pSong->getEffects()->getLadspaFX( m_nFX );
 	}
@@ -357,7 +353,7 @@ void EffectWindow::rebuild()
 	pNone->SetMarked( pFX == nullptr );
 	pMenu->AddItem( pNone );
 #ifdef H2CORE_HAVE_LADSPA
-	auto pSong = Hydrogen::get_instance()->getSong();
+	auto pSong = lockedSong();
 	if ( pSong != nullptr ) {
 		auto plugins = pSong->getEffects()->getPluginList();
 		std::sort( plugins.begin(), plugins.end(), []( const auto& a, const auto& b ) {

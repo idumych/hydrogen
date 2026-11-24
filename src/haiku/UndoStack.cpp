@@ -22,6 +22,11 @@
 
 #include "UndoStack.h"
 
+#include <Looper.h>
+#include <Messenger.h>
+
+#include "Messages.h"
+
 UndoStack& UndoStack::get()
 {
 	static UndoStack sStack;
@@ -30,6 +35,14 @@ UndoStack& UndoStack::get()
 
 void UndoStack::push( std::unique_ptr<UndoCommand> pCommand )
 {
+	if ( m_pOwner != nullptr && find_thread( nullptr ) != m_pOwner->Thread() ) {
+		BMessage message( kMsgPushUndo );
+		message.AddPointer( "command", pCommand.release() );
+		// The reply (B_NO_REPLY) comes once the owner handled it.
+		BMessage reply;
+		BMessenger( m_pOwner ).SendMessage( &message, &reply );
+		return;
+	}
 	pCommand->redo();
 	record( std::move( pCommand ) );
 }

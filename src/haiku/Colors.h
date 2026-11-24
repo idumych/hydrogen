@@ -60,6 +60,8 @@ struct EditorColors {
 	rgb_color waveForm;
 };
 
+class BView;
+
 namespace Colors
 {
 	enum class Source { Hydrogen, System };
@@ -80,6 +82,9 @@ namespace Colors
 	/** Upstream's song editor cell colour for pattern row @a nRow of
 	 * @a nPatterns: the theme's palette, or its automatic hue spread. */
 	rgb_color patternColor( int nRow, int nPatterns );
+	/** Upstream's layer and waveform background: @a color, lighter in
+	 * the middle. */
+	void fillGradient( BView* pView, BRect rect, rgb_color color );
 };
 
 #endif

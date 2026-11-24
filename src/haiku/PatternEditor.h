@@ -75,7 +75,6 @@ struct PatternEditorState {
 	/** Nearest allowed tick for @a fX (quantized if enabled), or -1. */
 	int xToTick( float fX ) const;
 	float width() const;
-	bool rowPlays( int nRow ) const;
 };
 
 /** The pattern editor panel: header (pattern, size, resolution), then

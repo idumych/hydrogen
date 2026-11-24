@@ -23,11 +23,13 @@
 #ifndef HAIKU_COMPONENT_EDITOR_H
 #define HAIKU_COMPONENT_EDITOR_H
 
+#include <memory>
 #include <vector>
 
 #include <View.h>
 
 class ComponentPanel;
+namespace H2Core { class Instrument; }
 
 /** The rack's "Components" tab (upstream's ComponentEditor): one panel
  * per component of the selected instrument, each with its layers'
@@ -45,6 +47,10 @@ public:
 
 	/** Components or layers changed: rebuild the panels. */
 	void rebuild();
+	/** Rebuilds only for another instrument, or the edited copy that
+	 * replaced it: rebuilding closes the panels' file panels and ends
+	 * drags, so it mustn't follow every event. */
+	void sync();
 	/** Values changed: update the panels in place. */
 	void refresh();
 
@@ -55,6 +61,7 @@ public:
 private:
 	std::vector<ComponentPanel*> m_panels;
 	int m_nInstrumentId = -2;
+	std::weak_ptr<H2Core::Instrument> m_pBuiltFor;
 };
 
 #endif

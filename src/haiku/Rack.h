@@ -44,6 +44,7 @@ public:
 	void refreshInstrument();
 	/** Components or layers of the selected instrument changed. */
 	void rebuildComponents();
+	void syncComponents();
 	/** The sound library's database changed. */
 	void refreshLibrary();
 

@@ -56,9 +56,11 @@
 
 #include "Colors.h"
 #include "Controls.h"
+#include "Messages.h"
 #include "NameWindow.h"
 #include "SampleEditor.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "TransportBar.h"
 #include "UndoStack.h"
 
@@ -74,7 +76,7 @@ enum : uint32 {
 	kMsgAddLayer = 'CEal', kMsgReplaceLayer = 'CErl', kMsgDuplicateLayer = 'CEdu',
 	kMsgDeleteLayer = 'CEde', kMsgLayerMute = 'CElm', kMsgLayerSolo = 'CEls',
 	kMsgLayerGain = 'CElg', kMsgSelection = 'CEse', kMsgCoarse = 'CEpc', kMsgFine = 'CEpf',
-	kMsgSamplesChosen = 'CEsc', kMsgLayerSelected = 'CElx',
+	kMsgSamplesChosen = 'CEsc',
 };
 
 enum class SampleAction : int32 { AddComponent, AddLayer, ReplaceLayer };
@@ -84,26 +86,12 @@ static const float kLayerHeight = 16;
 static const float kGrabMargin = 5;		// px around a range edge that grab it
 static const float kWaveHeight = 58;
 
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
 static BString fileName( const QString& sPath )
 {
 	return BPath( sPath.toUtf8().constData() ).Leaf();
 }
 
 /** Upstream's gradient: darker at the edges, lighter in the middle. */
-static void fillGradient( BView* pView, BRect rect, rgb_color color )
-{
-	BGradientLinear gradient( rect.LeftTop(), rect.LeftBottom() );
-	gradient.AddColor( Colors::darker( color, 130 ), 0 );
-	gradient.AddColor( Colors::lighter( color, 130 ), 127 );
-	gradient.AddColor( Colors::darker( color, 130 ), 255 );
-	pView->FillRect( rect, gradient );
-}
-
 /** Shows folders and the audio formats Hydrogen can load. */
 class AudioFilter : public BRefFilter
 {
@@ -197,6 +185,7 @@ class ComponentPanel : public BBox
 {
 public:
 	ComponentPanel( ComponentEditor* pEditor, int nIndex );
+	~ComponentPanel() { delete m_pFilePanel; }
 
 	void AttachedToWindow() override;
 	void MessageReceived( BMessage* pMessage ) override;
@@ -301,19 +290,6 @@ static GlyphButton* toolButton( GlyphButton::Glyph glyph, uint32 what, const cha
 	GlyphButton* pButton = new GlyphButton( sTip, glyph, new BMessage( what ), false, 22 );
 	pButton->SetToolTip( sTip );
 	return pButton;
-}
-
-static BView* knobColumn( Knob* pKnob, const char* sLabel )
-{
-	BStringView* pLabel = new BStringView( nullptr, sLabel );
-	BFont font( be_plain_font );
-	font.SetSize( std::max( 9.0f, be_plain_font->Size() * 0.8f ) );
-	pLabel->SetFont( &font );
-	pLabel->SetAlignment( B_ALIGN_CENTER );
-	BGroupView* pColumn = new BGroupView( B_VERTICAL, 0 );
-	BLayoutBuilder::Group<>( pColumn ).Add( pKnob, 0 ).Add( pLabel );
-	pKnob->SetExplicitAlignment( BAlignment( B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_TOP ) );
-	return pColumn;
 }
 
 ComponentPanel::ComponentPanel( ComponentEditor* pEditor, int nIndex )
@@ -513,7 +489,7 @@ void ComponentPanel::editCopy( const char* sName, Edit edit )
 		return;
 	}
 	UndoStack::get().push( SongActions::replaceInstrument( pNew, pOld, sName ) );
-	Window()->PostMessage( 'Hped' );
+	Window()->PostMessage( kMsgPatternEdited );
 }
 
 void ComponentPanel::chooseSamples( SampleAction action )
@@ -645,7 +621,7 @@ void ComponentPanel::MessageReceived( BMessage* pMessage )
 			if ( auto pCommand = SongActions::renameComponent( m_nIndex, toBString( pComponent->getName() ),
 															   sName ) ) {
 				UndoStack::get().push( std::move( pCommand ) );
-				Window()->PostMessage( 'Hped' );
+				Window()->PostMessage( kMsgPatternEdited );
 			}
 		}
 		return;
@@ -699,9 +675,6 @@ void ComponentPanel::MessageReceived( BMessage* pMessage )
 			pNew->removeLayer( pNewComponent, nSelected, Event::Trigger::Default );
 			return true;
 		} );
-		return;
-	case kMsgLayerSelected:
-		update();
 		return;
 	}
 
@@ -825,7 +798,7 @@ void LayerPreview::Draw( BRect )
 		else {
 			const rgb_color bar = pLayer->getIsMuted() || pComponent->getIsMuted() ? c.mute
 				: pLayer->getIsSoloed() ? c.solo : c.accent;
-			fillGradient( this, BRect( x1, y, x2, y + kLayerHeight - 1 ), bar );
+			Colors::fillGradient( this, BRect( x1, y, x2, y + kLayerHeight - 1 ), bar );
 			sLabel << i + 1 << ": " << fileName( pLayer->getSample()->getFilePath() );
 		}
 		rgb_color text = c.windowText;
@@ -972,7 +945,7 @@ void WaveView::Draw( BRect )
 	auto pLayer = m_pPanel->layer();
 	const rgb_color bg = pLayer != nullptr && pLayer->getIsMuted() ? c.mute
 		: pLayer != nullptr && pLayer->getIsSoloed() ? c.solo : c.accent;
-	fillGradient( this, bounds, bg );
+	Colors::fillGradient( this, bounds, bg );
 	SetHighColor( 0, 0, 0 );
 	StrokeRect( bounds );
 	const float fCenter = std::floor( bounds.Height() / 2 );
@@ -1068,6 +1041,7 @@ void ComponentEditor::rebuild()
 		delete pItem;
 	}
 
+	m_pBuiltFor = pInstrument;
 	if ( pInstrument == nullptr ) {
 		pLayout->AddView( new BStringView( nullptr, B_TRANSLATE( "No instrument" ) ) );
 	}
@@ -1110,6 +1084,13 @@ void ComponentEditor::MessageReceived( BMessage* pMessage )
 		return;
 	}
 	BView::MessageReceived( pMessage );
+}
+
+void ComponentEditor::sync()
+{
+	if ( Hydrogen::get_instance()->getSelectedInstrument() != m_pBuiltFor.lock() ) {
+		rebuild();
+	}
 }
 
 void ComponentEditor::refresh()

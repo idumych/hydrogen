@@ -65,7 +65,9 @@
 
 #include "Controls.h"
 #include "LicenseField.h"
+#include "Messages.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -85,16 +87,6 @@ enum : uint32 {
 	kMsgImageEdited = 'DWie',
 	kMsgTypeEdited = 'DWte',
 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
-static QString toQString( const char* s )
-{
-	return QString::fromUtf8( s );
-}
 
 /** Upstream saves kit notes as a Qt rich text document (QTextEdit's
  * toHtml()); this keeps their text and line breaks. QTextDocument would
@@ -539,7 +531,7 @@ void DrumkitWindow::apply()
 	if ( m_mode == Mode::SaveAs ) {
 		EventQueue::get_instance()->pushEvent( Event::Type::DrumkitIsModified, -1 );
 	}
-	m_owner.SendMessage( 'Hped' );
+	m_owner.SendMessage( kMsgPatternEdited );
 	Quit();
 }
 

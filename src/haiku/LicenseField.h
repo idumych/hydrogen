@@ -53,7 +53,6 @@ public:
 	H2Core::License license( const QString& sCopyrightHolder ) const;
 	/** Whether the text matches the chosen type (upstream's check). */
 	bool isConsistent() const;
-	void setEnabled( bool bEnabled );
 	/** Call once the views are in a window's layout. */
 	void updateVisibility();
 

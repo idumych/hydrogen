@@ -22,16 +22,23 @@
 
 #include "Settings.h"
 
+#include <Autolock.h>
 #include <Directory.h>
 #include <File.h>
 #include <FindDirectory.h>
+#include <Locker.h>
+#include <Message.h>
 #include <Screen.h>
+#include <String.h>
+
+#include <cstdio>
 
 namespace Settings
 {
 
 static BMessage sSettings;
 static bool sLoaded = false;
+static BLocker sLock( "settings" );
 
 static BPath appDirectory( directory_which which )
 {
@@ -75,7 +82,10 @@ static BPath settingsFile()
 	return path;
 }
 
-BMessage& get()
+static BPath settingsFile();
+
+/** The settings, loaded on first use; the caller holds sLock. */
+static BMessage& settings()
 {
 	if ( ! sLoaded ) {
 		BFile file( settingsFile().Path(), B_READ_ONLY );
@@ -87,19 +97,79 @@ BMessage& get()
 	return sSettings;
 }
 
+bool getBool( const char* sName, bool bFallback )
+{
+	BAutolock lock( sLock );
+	return settings().GetBool( sName, bFallback );
+}
+
+void setBool( const char* sName, bool bValue )
+{
+	BAutolock lock( sLock );
+	settings().SetBool( sName, bValue );
+}
+
+int32 getInt32( const char* sName, int32 nFallback )
+{
+	BAutolock lock( sLock );
+	return settings().GetInt32( sName, nFallback );
+}
+
+void setInt32( const char* sName, int32 nValue )
+{
+	BAutolock lock( sLock );
+	settings().SetInt32( sName, nValue );
+}
+
+std::vector<float> getFloats( const char* sName )
+{
+	BAutolock lock( sLock );
+	std::vector<float> values;
+	float fValue = 0;
+	for ( int32 i = 0; settings().FindFloat( sName, i, &fValue ) == B_OK; i++ ) {
+		values.push_back( fValue );
+	}
+	return values;
+}
+
+void setFloats( const char* sName, const std::vector<float>& values )
+{
+	BAutolock lock( sLock );
+	settings().RemoveName( sName );
+	for ( float fValue : values ) {
+		settings().AddFloat( sName, fValue );
+	}
+}
+
+bool hasFrame( const char* sName )
+{
+	BAutolock lock( sLock );
+	return settings().HasRect( sName );
+}
+
 void save()
 {
-	BFile file( settingsFile().Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE );
-	if ( file.InitCheck() == B_OK ) {
-		get().Flatten( &file );
+	BAutolock lock( sLock );
+	// Written aside and renamed over the old file, so a crash mid-write
+	// doesn't leave an empty one behind.
+	const BPath path = settingsFile();
+	BString sTemp( path.Path() );
+	sTemp << "~";
+	BFile file( sTemp.String(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE );
+	if ( file.InitCheck() != B_OK || settings().Flatten( &file ) != B_OK || file.Sync() != B_OK ) {
+		return;
 	}
+	rename( sTemp.String(), path.Path() );
 }
 
 BRect frame( const char* sName, BRect fallback )
 {
 	BRect stored;
-	if ( get().FindRect( sName, &stored ) != B_OK || ! stored.IsValid() ) {
-		return fallback;
+	{
+		BAutolock lock( sLock );
+		if ( settings().FindRect( sName, &stored ) != B_OK || ! stored.IsValid() ) {
+			return fallback;
+		}
 	}
 	// Keep at least part of the window, title tab included, on screen.
 	const BRect screen = BScreen().Frame();
@@ -112,9 +182,8 @@ BRect frame( const char* sName, BRect fallback )
 
 void setFrame( const char* sName, BRect frame )
 {
-	if ( get().ReplaceRect( sName, frame ) != B_OK ) {
-		get().AddRect( sName, frame );
-	}
+	BAutolock lock( sLock );
+	settings().SetRect( sName, frame );
 }
 
 };

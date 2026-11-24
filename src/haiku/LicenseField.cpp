@@ -28,15 +28,12 @@
 #include <PopUpMenu.h>
 #include <TextControl.h>
 
+#include "Strings.h"
+
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "LicenseField"
 
 using namespace H2Core;
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 LicenseField::LicenseField( const char* sName, const char* sLabel, const License& license )
 {
@@ -101,12 +98,6 @@ License LicenseField::license( const QString& sCopyrightHolder ) const
 bool LicenseField::isConsistent() const
 {
 	return type() == License::Unspecified || License( QString::fromUtf8( m_pText->Text() ) ).getType() == type();
-}
-
-void LicenseField::setEnabled( bool bEnabled )
-{
-	m_pMenu->SetEnabled( bEnabled );
-	m_pText->SetEnabled( bEnabled );
 }
 
 void LicenseField::updateVisibility()

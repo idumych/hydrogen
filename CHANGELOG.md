@@ -283,6 +283,23 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Haiku: quitting asks the sample editor and a running export first instead
+  of dropping unapplied edits or cutting the export short; the export window
+  blocks the others while exporting.
+- Haiku: saving, LilyPond and drumkit export ask before replacing a file whose
+  suffix was added to the typed name; a failed MIDI export is reported.
+- Haiku: Save as no longer leaves the old song's autosave behind, which later
+  offered to "recover" changes already saved elsewhere.
+- Haiku: rename and properties windows change the pattern, instrument or song
+  they were opened for, also if rows moved or another song was opened; undoing
+  an instrument rename keeps later gain and mixer changes, and undoing a
+  component rename affects its own instrument.
+- Haiku: selecting an instrument no longer rewrites its hi-hat range; a
+  velocity drag stays on its pattern while playback switches patterns; MIDI
+  Program Change and MMC bindings can be removed in Settings.
+- Haiku: the Components tab no longer rebuilds on every edit, which dropped
+  choices in its open file panels and ended knob drags; dense pattern grids
+  draw all their lines; window settings survive a crash while saving.
 - Components can now carry arbitrary names and name duplication is handled
   properly.
 - Fix sample selection in the presence of multiple components.

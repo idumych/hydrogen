@@ -28,12 +28,14 @@
 #include <core/Basics/GridPoint.h>
 #include <core/AudioEngine/AudioEngine.h>
 #include <core/Basics/Instrument.h>
+#include <core/Basics/InstrumentComponent.h>
 #include <core/Basics/InstrumentList.h>
 #include <core/Basics/Note.h>
 #include <core/Basics/Pattern.h>
 #include <core/Basics/PatternList.h>
 #include <core/Basics/Song.h>
 #include <core/CoreActionController.h>
+#include <core/EventQueue.h>
 #include <core/Helpers/Filesystem.h>
 #include <core/Hydrogen.h>
 #include <core/SoundLibrary/SoundLibraryDatabase.h>
@@ -58,6 +60,14 @@ static std::shared_ptr<Pattern> patternAt( int nRow )
 		return nullptr;
 	}
 	return pSong->getPatternList()->get( nRow );
+}
+
+/** Where @a pPattern is in the song now (rows move as patterns are added
+ * and removed), or -1. */
+static int rowOf( const std::shared_ptr<Pattern>& pPattern )
+{
+	auto pSong = song();
+	return pSong != nullptr && pPattern != nullptr ? pSong->getPatternList()->index( pPattern ) : -1;
 }
 
 /** Bars that pattern @a nRow plays in. */
@@ -185,8 +195,8 @@ std::unique_ptr<UndoCommand> deletePattern( int nRow )
 class RenameCommand : public UndoCommand
 {
 public:
-	RenameCommand( int nRow, const QString& sOld, const QString& sNew )
-		: UndoCommand( B_TRANSLATE( "rename pattern" ) ), m_nRow( nRow ), m_sOld( sOld ), m_sNew( sNew ) {}
+	RenameCommand( std::shared_ptr<Pattern> pPattern, const QString& sOld, const QString& sNew )
+		: UndoCommand( B_TRANSLATE( "rename pattern" ) ), m_pPattern( pPattern ), m_sOld( sOld ), m_sNew( sNew ) {}
 
 	void redo() override { apply( m_sNew ); }
 	void undo() override { apply( m_sOld ); }
@@ -194,16 +204,16 @@ public:
 private:
 	void apply( const QString& sName )
 	{
-		auto pPattern = patternAt( m_nRow );
-		if ( pPattern == nullptr ) {
+		const int nRow = rowOf( m_pPattern );
+		if ( nRow < 0 ) {
 			return;
 		}
 		CoreActionController::setPatternProperties(
-			pPattern->getPath(), pPattern->getVersion(), sName, pPattern->getAuthor(),
-			pPattern->getInfo(), pPattern->getLicense(), pPattern->getTags(), m_nRow );
+			m_pPattern->getPath(), m_pPattern->getVersion(), sName, m_pPattern->getAuthor(),
+			m_pPattern->getInfo(), m_pPattern->getLicense(), m_pPattern->getTags(), nRow );
 	}
 
-	int m_nRow;
+	std::shared_ptr<Pattern> m_pPattern;
 	QString m_sOld, m_sNew;
 };
 
@@ -218,7 +228,7 @@ std::unique_ptr<UndoCommand> renamePattern( int nRow, const BString& sName )
 	if ( sNew == pPattern->getName() ) {
 		return nullptr;
 	}
-	return std::make_unique<RenameCommand>( nRow, pPattern->getName(), sNew );
+	return std::make_unique<RenameCommand>( pPattern, pPattern->getName(), sNew );
 }
 
 std::unique_ptr<UndoCommand> clearSequence()
@@ -349,19 +359,54 @@ private:
 	std::shared_ptr<Instrument> m_pNew, m_pOld;
 };
 
-std::unique_ptr<UndoCommand> renameInstrument( int nInstrument, const BString& sName )
+/** The song's instrument with @a id (other edits may have replaced the
+ * object by a copy since), or nullptr. */
+static std::shared_ptr<Instrument> instrumentWithId( Instrument::Id id )
 {
 	auto pSong = song();
-	if ( pSong == nullptr || pSong->getDrumkit() == nullptr ) {
+	return pSong != nullptr && pSong->getDrumkit() != nullptr
+		? pSong->getDrumkit()->getInstruments()->find( id ) : nullptr;
+}
+
+/** Only the name changes: replacing the instrument by a renamed copy, as
+ * upstream does, made undo also revert the gains and mixer settings
+ * changed after the rename. */
+class InstrumentNameCommand : public UndoCommand
+{
+public:
+	InstrumentNameCommand( Instrument::Id id, const QString& sOld, const QString& sNew )
+		: UndoCommand( B_TRANSLATE( "rename instrument" ) ), m_id( id ), m_sOld( sOld ), m_sNew( sNew ) {}
+
+	void redo() override { apply( m_sNew ); }
+	void undo() override { apply( m_sOld ); }
+
+private:
+	void apply( const QString& sName )
+	{
+		auto pInstrument = instrumentWithId( m_id );
+		if ( pInstrument == nullptr ) {
+			return;
+		}
+		auto pHydrogen = Hydrogen::get_instance();
+		pInstrument->setName( sName );
+		pHydrogen->setDrumkitModified( true );
+		EventQueue::get_instance()->pushEvent(
+			Event::Type::InstrumentParametersChanged,
+			pHydrogen->getSong()->getDrumkit()->getInstruments()->index( pInstrument ) );
+	}
+
+	Instrument::Id m_id;
+	QString m_sOld, m_sNew;
+};
+
+std::unique_ptr<UndoCommand> renameInstrument( int nId, const BString& sName )
+{
+	const auto id = static_cast<Instrument::Id>( nId );
+	auto pInstrument = instrumentWithId( id );
+	if ( pInstrument == nullptr || pInstrument->getName() == QString::fromUtf8( sName.String() ) ) {
 		return nullptr;
 	}
-	auto pOld = pSong->getDrumkit()->getInstruments()->get( nInstrument );
-	if ( pOld == nullptr || pOld->getName() == QString::fromUtf8( sName.String() ) ) {
-		return nullptr;
-	}
-	auto pNew = std::make_shared<Instrument>( pOld );
-	pNew->setName( QString::fromUtf8( sName.String() ) );
-	return std::make_unique<InstrumentCommand>( B_TRANSLATE( "rename instrument" ), pNew, pOld );
+	return std::make_unique<InstrumentNameCommand>( id, pInstrument->getName(), QString::fromUtf8( sName.String() ) );
 }
 
 std::unique_ptr<UndoCommand> replaceInstrument( std::shared_ptr<Instrument> pNew,
@@ -373,24 +418,40 @@ std::unique_ptr<UndoCommand> replaceInstrument( std::shared_ptr<Instrument> pNew
 class ComponentNameCommand : public UndoCommand
 {
 public:
-	ComponentNameCommand( int nComponent, const QString& sOld, const QString& sNew )
+	ComponentNameCommand( Instrument::Id id, int nComponent, const QString& sOld, const QString& sNew )
 		: UndoCommand( B_TRANSLATE( "rename component" ) )
-		, m_nComponent( nComponent ), m_sOld( sOld ), m_sNew( sNew ) {}
+		, m_id( id ), m_nComponent( nComponent ), m_sOld( sOld ), m_sNew( sNew ) {}
 
-	void redo() override { CoreActionController::renameComponent( m_nComponent, m_sNew ); }
-	void undo() override { CoreActionController::renameComponent( m_nComponent, m_sOld ); }
+	void redo() override { apply( m_sNew ); }
+	void undo() override { apply( m_sOld ); }
 
 private:
+	// Not CoreActionController::renameComponent(): that renames the
+	// selected instrument's, which may be another one by now.
+	void apply( const QString& sName )
+	{
+		auto pInstrument = instrumentWithId( m_id );
+		auto pComponent = pInstrument != nullptr ? pInstrument->getComponent( m_nComponent ) : nullptr;
+		if ( pComponent == nullptr ) {
+			return;
+		}
+		pComponent->setName( sName );
+		Hydrogen::get_instance()->setDrumkitModified( true );
+		EventQueue::get_instance()->pushEvent( Event::Type::SelectedInstrumentChanged, 0 );
+	}
+
+	Instrument::Id m_id;
 	int m_nComponent;
 	QString m_sOld, m_sNew;
 };
 
 std::unique_ptr<UndoCommand> renameComponent( int nComponent, const BString& sOld, const BString& sNew )
 {
-	if ( sOld == sNew ) {
+	auto pInstrument = Hydrogen::get_instance()->getSelectedInstrument();
+	if ( sOld == sNew || pInstrument == nullptr ) {
 		return nullptr;
 	}
-	return std::make_unique<ComponentNameCommand>( nComponent, QString::fromUtf8( sOld.String() ),
+	return std::make_unique<ComponentNameCommand>( pInstrument->getId(), nComponent, QString::fromUtf8( sOld.String() ),
 												   QString::fromUtf8( sNew.String() ) );
 }
 
@@ -441,8 +502,10 @@ Properties patternProperties( int nPattern )
 class PropertiesCommand : public UndoCommand
 {
 public:
-	PropertiesCommand( const char* sName, int nPattern, const Properties& oldValues, const Properties& newValues )
-		: UndoCommand( sName ), m_nPattern( nPattern ), m_old( oldValues ), m_new( newValues ) {}
+	/** For the song @a pSong, or its pattern @a pPattern. */
+	PropertiesCommand( const char* sName, std::shared_ptr<Song> pSong, std::shared_ptr<Pattern> pPattern,
+					   const Properties& oldValues, const Properties& newValues )
+		: UndoCommand( sName ), m_pSong( pSong ), m_pPattern( pPattern ), m_old( oldValues ), m_new( newValues ) {}
 
 	void redo() override { apply( m_new ); }
 	void undo() override { apply( m_old ); }
@@ -450,30 +513,36 @@ public:
 private:
 	void apply( const Properties& p )
 	{
-		if ( m_nPattern < 0 ) {
+		// Another song is open by now: these values aren't its.
+		if ( song() != m_pSong ) {
+			return;
+		}
+		if ( m_pPattern == nullptr ) {
 			CoreActionController::setSongProperties( p.sPath, p.nVersion, p.sName, p.sAuthor, p.sNotes,
 													 p.license, p.tags );
 		}
-		else {
+		else if ( const int nRow = rowOf( m_pPattern ); nRow >= 0 ) {
 			CoreActionController::setPatternProperties( p.sPath, p.nVersion, p.sName, p.sAuthor, p.sNotes,
-														p.license, p.tags, m_nPattern );
+														p.license, p.tags, nRow );
 		}
 	}
 
-	int m_nPattern;
+	std::shared_ptr<Song> m_pSong;
+	std::shared_ptr<Pattern> m_pPattern;
 	Properties m_old, m_new;
 };
 
-std::unique_ptr<UndoCommand> setSongProperties( const Properties& properties )
+std::unique_ptr<UndoCommand> setSongProperties( std::shared_ptr<Song> pSong, const Properties& properties )
 {
-	return std::make_unique<PropertiesCommand>( B_TRANSLATE( "change song properties" ), -1,
+	return std::make_unique<PropertiesCommand>( B_TRANSLATE( "change song properties" ), pSong, nullptr,
 												songProperties(), properties );
 }
 
-std::unique_ptr<UndoCommand> setPatternProperties( int nPattern, const Properties& properties )
+std::unique_ptr<UndoCommand> setPatternProperties( std::shared_ptr<Song> pSong, std::shared_ptr<Pattern> pPattern,
+												   const Properties& properties )
 {
-	return std::make_unique<PropertiesCommand>( B_TRANSLATE( "change pattern properties" ), nPattern,
-												patternProperties( nPattern ), properties );
+	return std::make_unique<PropertiesCommand>( B_TRANSLATE( "change pattern properties" ), pSong, pPattern,
+												patternProperties( rowOf( pPattern ) ), properties );
 }
 
 };

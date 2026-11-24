@@ -28,6 +28,7 @@
 #include <Messenger.h>
 #include <Window.h>
 
+namespace H2Core { class Pattern; class Song; }
 class LicenseField;
 class BSpinner;
 class BTextControl;
@@ -46,7 +47,8 @@ public:
 	void MessageReceived( BMessage* pMessage ) override;
 
 private:
-	int m_nPattern;
+	std::shared_ptr<H2Core::Song> m_pSong;
+	std::shared_ptr<H2Core::Pattern> m_pPattern;	///< nullptr: the song's properties
 	BMessenger m_owner;
 	BTextControl* m_pName;
 	BSpinner* m_pVersion;

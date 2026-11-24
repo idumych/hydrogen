@@ -61,6 +61,7 @@
 
 #include "Colors.h"
 #include "PatternActions.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -80,11 +81,6 @@ static const struct { const char* sLabel; int nResolution; bool bTriplets; } kRe
 	{ "1/4T", 8, true }, { "1/8T", 16, true }, { "1/16T", 32, true }, { "1/32T", 64, true },
 	{ nullptr, 0, false }, { "off", 4 * nTicksPerQuarter, false },
 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 // ---------------------------------------------------------------------------
 // PatternEditorState
@@ -145,20 +141,6 @@ float PatternEditorState::width() const
 	return kMargin + fGridWidth * length() + 1;
 }
 
-bool PatternEditorState::rowPlays( int nRow ) const
-{
-	if ( nRow < 0 || nRow >= (int) rows.size() ) {
-		return false;
-	}
-	const auto& pInstrument = rows[ nRow ];
-	bool bAnySoloed = false;
-	for ( const auto& p : rows ) {
-		bAnySoloed |= p->isSoloed();
-	}
-	return pInstrument->hasSamples() && ! pInstrument->isMuted() &&
-		( ! bAnySoloed || pInstrument->isSoloed() );
-}
-
 /** The row a note belongs to, or -1 for notes of instruments not in the kit. */
 static int rowOf( const PatternEditorState& state, const std::shared_ptr<Note>& pNote )
 {
@@ -211,8 +193,8 @@ static void previewInstrument( const std::shared_ptr<Instrument>& pInstrument, f
 class KitLabel : public BView
 {
 public:
-	KitLabel( PatternEditorState& state )
-		: BView( "kit label", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE ), m_state( state )
+	KitLabel()
+		: BView( "kit label", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE )
 	{
 		SetExplicitSize( BSize( PatternEditorState::kListWidth - 1,
 								PatternEditorState::kRulerHeight - 1 ) );
@@ -238,9 +220,6 @@ public:
 		DrawString( sName, BPoint( ( bounds.Width() - StringWidth( sName ) ) / 2,
 								   ( bounds.Height() + fh.ascent - fh.descent ) / 2 ) );
 	}
-
-private:
-	PatternEditorState& m_state;
 };
 
 // ---------------------------------------------------------------------------
@@ -466,7 +445,11 @@ public:
 
 		// Grid lines in the lower 30% of each row, row separators dotted.
 		const int nStep = m_state.granularity();
-		BeginLineArray( 4096 );
+		// A line array holds a fixed number of lines and drops the rest; a
+		// fine grid needs more, so it's drawn in batches.
+		const int32 kBatch = 4096;
+		int32 nLines = 0;
+		BeginLineArray( kBatch );
 		for ( int nTick = 0; nTick <= m_state.length(); nTick += nStep ) {
 			const float fX = m_state.tickToX( nTick );
 			if ( fX < updateRect.left || fX > updateRect.right ) {
@@ -475,6 +458,11 @@ public:
 			const rgb_color line = gridLineColor( m_state, nTick );
 			for ( int i = std::max( 0, (int) ( updateRect.top / h ) );
 				  i < nRows && i * h <= updateRect.bottom; i++ ) {
+				if ( nLines++ == kBatch ) {
+					EndLineArray();
+					BeginLineArray( kBatch );
+					nLines = 1;
+				}
 				AddLine( BPoint( fX, i * h + std::round( h * 0.7f ) ), BPoint( fX, ( i + 1 ) * h - 1 ), line );
 			}
 		}
@@ -712,6 +700,11 @@ public:
 			return;
 		}
 		m_bDragging = true;
+		// Fixed for the whole drag: playback may switch the editor to
+		// another pattern meanwhile.
+		m_nDragPattern = m_state.nPattern;
+		m_pDragPattern = m_state.pPattern;
+		m_nDragRow = m_state.nSelectedRow;
 		m_fLastX = where.x;
 		m_original.clear();
 		SetMouseEventMask( B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS );
@@ -732,13 +725,14 @@ public:
 		}
 		m_bDragging = false;
 		auto pMacro = std::make_unique<MacroCommand>( B_TRANSLATE( "change velocity" ) );
-		for ( const auto& [ nPos, edit ] : m_original ) {
-			pMacro->add( PatternActions::setVelocity( m_state.nPattern, edit.first, edit.second ) );
+		for ( const auto& [ pNote, edit ] : m_original ) {
+			pMacro->add( PatternActions::setVelocity( m_nDragPattern, edit.first, edit.second ) );
 		}
 		if ( ! pMacro->isEmpty() ) {
 			UndoStack::get().push( std::move( pMacro ) );
 		}
 		m_original.clear();
+		m_pDragPattern = nullptr;
 	}
 
 private:
@@ -751,9 +745,8 @@ private:
 		const float fFrom = std::min( m_fLastX, where.x ) - 4;
 		const float fTo = std::max( m_fLastX, where.x ) + 4;
 		m_fLastX = where.x;
-		for ( const auto& [ nPos, pNote ] : *m_state.pPattern->getNotes() ) {
-			if ( pNote == nullptr || pNote->getNoteOff() ||
-				 rowOf( m_state, pNote ) != m_state.nSelectedRow ) {
+		for ( const auto& [ nPos, pNote ] : *m_pDragPattern->getNotes() ) {
+			if ( pNote == nullptr || pNote->getNoteOff() || rowOf( m_state, pNote ) != m_nDragRow ) {
 				continue;
 			}
 			const float fX = m_state.tickToX( nPos );
@@ -761,21 +754,25 @@ private:
 				continue;
 			}
 			auto spec = PatternActions::NoteSpec::from( pNote );
-			if ( m_original.find( nPos ) == m_original.end() ) {
-				m_original[ nPos ] = { spec, fVelocity };
+			if ( m_original.find( pNote.get() ) == m_original.end() ) {
+				m_original[ pNote.get() ] = { spec, fVelocity };
 			}
 			else {
-				m_original[ nPos ].second = fVelocity;
+				m_original[ pNote.get() ].second = fVelocity;
 			}
-			PatternActions::previewVelocity( m_state.nPattern, spec, fVelocity );
+			PatternActions::previewVelocity( m_nDragPattern, spec, fVelocity );
 		}
 	}
 
 	PatternEditorState& m_state;
 	bool m_bDragging;
+	int m_nDragPattern = -1;
+	std::shared_ptr<Pattern> m_pDragPattern;
+	int m_nDragRow = -1;
 	float m_fLastX = 0;
-	/** Per position: the note as it was before the drag, and its new velocity. */
-	std::map<int, std::pair<PatternActions::NoteSpec, float>> m_original;
+	/** Per note (several may share a tick): as it was before the drag,
+	 * and its new velocity. */
+	std::map<const Note*, std::pair<PatternActions::NoteSpec, float>> m_original;
 };
 
 // ---------------------------------------------------------------------------
@@ -821,7 +818,7 @@ PatternEditor::PatternEditor()
 	m_pResolutionField = new BMenuField( "resolution", B_TRANSLATE( "Grid:" ), pResolutionMenu );
 	m_pResolutionField->SetToolTip( B_TRANSLATE( "Note positions snap to this grid" ) );
 
-	auto pKitLabel = new KitLabel( m_state );
+	auto pKitLabel = new KitLabel();
 	m_pInstrumentList = new InstrumentRows( m_state );
 	m_pRuler = new PatternRuler( m_state );
 	m_pGrid = new DrumGrid( this );

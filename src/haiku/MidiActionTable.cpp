@@ -53,6 +53,7 @@
 
 #include "Controls.h"
 #include "MidiLearn.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -73,11 +74,6 @@ enum : uint32 {
 
 /** The parameters an action can have, in upstream's order. */
 enum class Field : int32 { Instrument, Fx, Component, Layer, Pattern, Song, Factor };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 static bool hasNumber( MidiEvent::Type type )
 {
@@ -111,10 +107,10 @@ private:
 	{
 		auto pMap = Preferences::get_instance()->getMidiEventMap();
 		if ( from.bComplete ) {
-			pMap->removeRegisteredEvent( from.type, Midi::parameterFromIntClamp( from.nParameter ), from.pAction );
+			pMap->removeRegisteredEvent( from.type, static_cast<Midi::Parameter>( from.nParameter ), from.pAction );
 		}
 		if ( to.bComplete ) {
-			pMap->registerEvent( to.type, Midi::parameterFromIntClamp( to.nParameter ), to.pAction,
+			pMap->registerEvent( to.type, static_cast<Midi::Parameter>( to.nParameter ), to.pAction,
 								 Event::Trigger::Default );
 		}
 	}
@@ -166,7 +162,9 @@ void MidiActionTable::sync()
 		}
 		Row row;
 		row.type = pEvent->getType();
-		row.nParameter = std::max( 0, static_cast<int>( pEvent->getParameter() ) );
+		// As stored, ParameterInvalid included (MMC, Program Change): the
+		// core matches it exactly when removing or replacing the binding.
+		row.nParameter = static_cast<int>( pEvent->getParameter() );
 		row.pAction = pEvent->getMidiAction();
 		rows.push_back( row );
 	}
@@ -235,7 +233,7 @@ void MidiActionTable::rebuild()
 
 		BSpinner* pNumber = new BSpinner( "number", nullptr, message( kMsgNumber ) );
 		pNumber->SetRange( 0, 127 );
-		pNumber->SetValue( row.nParameter );
+		pNumber->SetValue( std::max( 0, row.nParameter ) );
 		pNumber->SetEnabled( hasNumber( row.type ) );
 		pNumber->TextView()->SetExplicitMaxSize( BSize( be_plain_font->StringWidth( "127" ) + 12, B_SIZE_UNSET ) );
 		m_pGrid->AddView( pNumber, 2, nGridRow );
@@ -370,7 +368,7 @@ void MidiActionTable::poll()
 	}
 	Row row = m_rows[ m_nLearning ];
 	row.type = type;
-	row.nParameter = std::max( 0, static_cast<int>( pHydrogen->getLastMidiEventParameter() ) );
+	row.nParameter = static_cast<int>( pHydrogen->getLastMidiEventParameter() );
 	const int nRow = m_nLearning;
 	m_nLearning = -1;
 	delete m_pRunner;
@@ -393,7 +391,7 @@ void MidiActionTable::MessageReceived( BMessage* pMessage )
 		if ( bValidRow ) {
 			if ( m_rows[ nRow ].isComplete() ) {
 				UndoStack::get().push( MidiLearn::bind(
-					MidiLearn::Binding( m_rows[ nRow ].type, Midi::parameterFromIntClamp( m_rows[ nRow ].nParameter ) ),
+					MidiLearn::Binding( m_rows[ nRow ].type, static_cast<Midi::Parameter>( m_rows[ nRow ].nParameter ) ),
 					m_rows[ nRow ].pAction, false ) );
 				MidiLearn::undoChanged();
 			}
@@ -438,7 +436,7 @@ void MidiActionTable::MessageReceived( BMessage* pMessage )
 			Row row = m_rows[ nRow ];
 			const int nValue = static_cast<BSpinner*>( pSource )->Value();
 			// Spinners echo SetValue(); only real changes count.
-			if ( nValue != row.nParameter ) {
+			if ( nValue != std::max( 0, row.nParameter ) ) {
 				row.nParameter = nValue;
 				change( nRow, row );
 			}

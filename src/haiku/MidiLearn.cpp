@@ -39,17 +39,14 @@
 #include <core/Midi/MidiEventMap.h>
 #include <core/Preferences/Preferences.h>
 
+#include "Messages.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "MidiLearn"
 
 using namespace H2Core;
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 // ---------------------------------------------------------------------------
 // MidiLearnable
@@ -114,7 +111,7 @@ void setUndoTarget( BMessenger target )
 
 void undoChanged()
 {
-	sUndoTarget.SendMessage( 'Hped' );
+	sUndoTarget.SendMessage( kMsgPatternEdited );
 }
 
 std::vector<Binding> bindings( const std::shared_ptr<MidiAction>& pAction )

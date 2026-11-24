@@ -45,6 +45,7 @@
 #endif
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 
 #include <core/AudioEngine/AudioEngine.h>
@@ -62,6 +63,9 @@
 #include <core/Midi/SMF.h>
 #include <core/Preferences/Preferences.h>
 #include <core/Sampler/Sampler.h>
+
+#include "Controls.h"
+#include "Strings.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "ExportWindows"
@@ -83,44 +87,6 @@ enum ExportMode { kSingleTrack, kSeparateTracks, kBoth };
 
 static const int kSampleRates[] = { 22050, 44100, 48000, 88200, 96000, 192000 };
 static const int kSampleDepths[] = { 8, 16, 24, 32 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
-
-static QString toQString( const char* s )
-{
-	return QString::fromUtf8( s );
-}
-
-static BMenuField* menuField( const char* sName, const char* sLabel,
-							  const std::vector<BString>& items, uint32 what )
-{
-	BPopUpMenu* pMenu = new BPopUpMenu( sName );
-	int32 nIndex = 0;
-	for ( const BString& sItem : items ) {
-		BMessage* pMessage = new BMessage( what );
-		pMessage->AddInt32( "index", nIndex++ );
-		pMenu->AddItem( new BMenuItem( sItem, pMessage ) );
-	}
-	return new BMenuField( sName, sLabel, pMenu );
-}
-
-static int32 markedIndex( BMenuField* pField )
-{
-	return pField->Menu()->IndexOf( pField->Menu()->FindMarked() );
-}
-
-static void mark( BMenuField* pField, int32 nIndex )
-{
-	if ( BMenuItem* pItem = pField->Menu()->ItemAt( nIndex ) ) {
-		pItem->SetMarked( true );
-	}
-	else if ( BMenuItem* pFirst = pField->Menu()->ItemAt( 0 ) ) {
-		pFirst->SetMarked( true );
-	}
-}
 
 static void warn( const BString& sText, alert_type type = B_WARNING_ALERT )
 {
@@ -665,6 +631,9 @@ void ExportSongWindow::failed()
 void ExportSongWindow::setExporting( bool bExporting )
 {
 	m_bExporting = bExporting;
+	// Opening another song or restarting the audio driver mid-export would
+	// export the wrong song or stop the DiskWriter for good.
+	SetFeel( bExporting ? B_MODAL_APP_WINDOW_FEEL : B_NORMAL_WINDOW_FEEL );
 	m_pTimeline->SetEnabled( ! bExporting && Hydrogen::get_instance()->getSong() != nullptr );
 	m_pClose->SetEnabled( ! bExporting );
 	m_pChoose->SetEnabled( ! bExporting );
@@ -866,9 +835,14 @@ void ExportMidiWindow::exportFile()
 	pPref->setMidiExportMode( nMode );
 	pPref->setMidiExportUseHumanization( bHumanize );
 	pPref->setLastExportMidiDirectory( QFileInfo( sPath ).absolutePath() );
-	pWriter->save( sPath, pSong, bHumanize );
-
-	if ( ! QFileInfo::exists( sPath ) ) {
+	// save() doesn't report failure, so only a new file tells; an old one
+	// left in place would look like success.
+	QFile::remove( sPath );
+	const bool bOldLeft = QFileInfo::exists( sPath );
+	if ( ! bOldLeft ) {
+		pWriter->save( sPath, pSong, bHumanize );
+	}
+	if ( bOldLeft || ! QFileInfo::exists( sPath ) ) {
 		warn( B_TRANSLATE( "The MIDI file couldn't be written." ), B_STOP_ALERT );
 		return;
 	}

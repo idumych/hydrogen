@@ -45,9 +45,11 @@
 #include <core/Preferences/Preferences.h>
 
 #include "Colors.h"
+#include "Messages.h"
 #include "NameWindow.h"
 #include "PropertiesWindow.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "TransportBar.h"
 #include "UndoStack.h"
 
@@ -62,17 +64,12 @@ enum : uint32 {
 	kMsgRenamePattern = 'SErp',
 	kMsgDoRename = 'SErn',
 	kMsgDeletePattern = 'SEdl',
-	kMsgPatternProperties = 'SEpp',
+	kMsgRowProperties = 'SEpp',
 	kMsgClearSequence = 'SEcl',
 	kMsgSelectedMode = 'SEsm',
 	kMsgStackedMode = 'SEst',
 	kMsgLock = 'SElk',
 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 static std::shared_ptr<PatternList> patterns()
 {
@@ -180,9 +177,14 @@ public:
 		font_height fh;
 		font.GetHeight( &fh );
 
-		for ( int i = std::max( 0, (int) ( updateRect.top / h ) );
-			  i < m_state.nPatterns && i * h <= updateRect.bottom; i++ ) {
+		// The count is from the last refresh; the list may have shrunk since
+		// (another song opened).
+		const int nRows = std::min( m_state.nPatterns, pPatterns->size() );
+		for ( int i = std::max( 0, (int) ( updateRect.top / h ) ); i < nRows && i * h <= updateRect.bottom; i++ ) {
 			auto pPattern = pPatterns->get( i );
+			if ( pPattern == nullptr ) {
+				continue;
+			}
 			const bool bSelected = i == m_state.nSelected;
 			rgb_color bg = bSelected ? Colors::darker( c.songSelectedRow, 114 )
 				: pPattern->isVirtual() ? c.songVirtualRow
@@ -300,7 +302,7 @@ private:
 		pMenu->AddItem( new BMenuItem( B_TRANSLATE( "Rename" B_UTF8_ELLIPSIS ),
 									   rowMessage( kMsgRenamePattern ) ) );
 		pMenu->AddItem( new BMenuItem( B_TRANSLATE( "Properties" B_UTF8_ELLIPSIS ),
-									   rowMessage( kMsgPatternProperties ) ) );
+									   rowMessage( kMsgRowProperties ) ) );
 		pMenu->AddSeparatorItem();
 		pMenu->AddItem( new BMenuItem( B_TRANSLATE( "Delete" ), rowMessage( kMsgDeletePattern ) ) );
 		pMenu->SetTargetForItems( m_pEditor );
@@ -508,7 +510,7 @@ public:
 			UndoStack::get().record( std::move( m_pStroke ) );
 		}
 		m_pStroke = nullptr;
-		Window()->PostMessage( 'Hped' );	// refresh the Edit menu's undo label
+		Window()->PostMessage( kMsgPatternEdited );	// refresh the Edit menu's undo label
 	}
 
 	void MessageReceived( BMessage* pMessage ) override
@@ -758,8 +760,9 @@ void SongEditor::renamePattern( int nRow )
 	if ( pPatterns == nullptr || nRow < 0 || nRow >= pPatterns->size() ) {
 		return;
 	}
+	// The pattern, not its row: rows move while the window is open.
 	BMessage reply( kMsgDoRename );
-	reply.AddInt32( "row", nRow );
+	reply.AddPointer( "pattern", pPatterns->get( nRow ).get() );
 	( new NameWindow( B_TRANSLATE( "Rename pattern" ), B_TRANSLATE( "Rename" ),
 					  toBString( pPatterns->get( nRow )->getName() ), BMessenger( this ), reply,
 					  Window()->Frame() ) )->Show();
@@ -789,13 +792,23 @@ void SongEditor::MessageReceived( BMessage* pMessage )
 	case kMsgRenamePattern:
 		renamePattern( nRow );
 		break;
-	case kMsgPatternProperties:
+	case kMsgRowProperties:
 		( new PropertiesWindow( nRow, Window()->Frame(), BMessenger( Window() ) ) )->Show();
 		break;
 	case kMsgDoRename: {
 		BString sName;
-		if ( pMessage->FindString( "name", &sName ) == B_OK && ! sName.Trim().IsEmpty() ) {
-			push( SongActions::renamePattern( nRow, sName ) );
+		const void* pRenamed = nullptr;
+		auto pPatterns = patterns();
+		if ( pPatterns == nullptr || pMessage->FindPointer( "pattern", (void**) &pRenamed ) != B_OK ||
+			 pMessage->FindString( "name", &sName ) != B_OK || sName.Trim().IsEmpty() ) {
+			break;
+		}
+		// Compared only, never dereferenced: the pattern may be gone.
+		for ( int i = 0; i < pPatterns->size(); i++ ) {
+			if ( pPatterns->get( i ).get() == pRenamed ) {
+				push( SongActions::renamePattern( i, sName ) );
+				break;
+			}
 		}
 		break;
 	}
@@ -822,5 +835,5 @@ void SongEditor::MessageReceived( BMessage* pMessage )
 		return;
 	}
 	// Refresh the Edit menu's undo label.
-	Window()->PostMessage( 'Hped' );
+	Window()->PostMessage( kMsgPatternEdited );
 }

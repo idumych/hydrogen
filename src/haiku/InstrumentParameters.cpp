@@ -39,6 +39,7 @@
 #include <core/Midi/Midi.h>
 
 #include "Controls.h"
+#include "Messages.h"
 #include "NameWindow.h"
 #include "SongActions.h"
 #include "UndoStack.h"
@@ -88,21 +89,6 @@ public:
 };
 
 /** A knob with its label underneath. */
-static BView* knobColumn( Knob* pKnob, const char* sLabel )
-{
-	BStringView* pLabel = new BStringView( nullptr, sLabel );
-	BFont font( be_plain_font );
-	font.SetSize( std::max( 9.0f, be_plain_font->Size() * 0.8f ) );
-	pLabel->SetFont( &font );
-	pLabel->SetAlignment( B_ALIGN_CENTER );
-	BGroupView* pColumn = new BGroupView( B_VERTICAL, 0 );
-	BLayoutBuilder::Group<>( pColumn )
-		.Add( pKnob, 0 )
-		.Add( pLabel );
-	pKnob->SetExplicitAlignment( BAlignment( B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_TOP ) );
-	return pColumn;
-}
-
 static BBox* section( const char* sTitle, BView* pContent )
 {
 	BBox* pBox = new BBox( sTitle );
@@ -327,8 +313,14 @@ void InstrumentParameters::refresh()
 	m_pMidiNote->SetValue( static_cast<int>( pInstrument->getMidiOutNote() ) );
 
 	m_pHihatGroup->SetValue( pInstrument->getHihatGrp() );
-	m_pHihatMin->SetValue( static_cast<int>( pInstrument->getLowerCc() ) );
-	m_pHihatMax->SetValue( static_cast<int>( pInstrument->getHigherCc() ) );
+	// The limits each spinner set on the other belong to the previous
+	// instrument; left in place, SetValue() would clamp and store this one's.
+	const int nLower = static_cast<int>( pInstrument->getLowerCc() );
+	const int nHigher = static_cast<int>( pInstrument->getHigherCc() );
+	m_pHihatMin->SetRange( 0, nHigher );
+	m_pHihatMax->SetRange( nLower, 127 );
+	m_pHihatMin->SetValue( nLower );
+	m_pHihatMax->SetValue( nHigher );
 
 	m_bUpdating = false;
 }
@@ -340,7 +332,8 @@ void InstrumentParameters::MessageReceived( BMessage* pMessage )
 	if ( pMessage->what == kMsgRename ) {
 		if ( pInstrument != nullptr ) {
 			BMessage reply( kMsgDoRename );
-			reply.AddInt32( "instrument", pHydrogen->getSelectedInstrumentNumber() );
+			// By id: rows move when the kit changes while the window is open.
+			reply.AddInt32( "instrument", static_cast<int32>( pInstrument->getId() ) );
 			( new NameWindow( B_TRANSLATE( "Rename instrument" ), B_TRANSLATE( "Rename" ),
 							  pInstrument->getName().toUtf8().constData(), BMessenger( this ),
 							  reply, Window()->Frame() ) )->Show();
@@ -354,7 +347,7 @@ void InstrumentParameters::MessageReceived( BMessage* pMessage )
 			 pMessage->FindString( "name", &sName ) == B_OK && ! sName.Trim().IsEmpty() ) {
 			if ( auto pCommand = SongActions::renameInstrument( nInstrument, sName ) ) {
 				UndoStack::get().push( std::move( pCommand ) );
-				Window()->PostMessage( 'Hped' );
+				Window()->PostMessage( kMsgPatternEdited );
 			}
 		}
 		return;

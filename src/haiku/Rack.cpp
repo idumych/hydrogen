@@ -58,8 +58,8 @@ Rack::Rack()
 	SetExplicitMinSize( BSize( kWidth - 1, 200 ) );
 	SetExplicitMaxSize( BSize( kWidth - 1, B_SIZE_UNLIMITED ) );
 
-	int32 nTab = 0;
-	if ( Settings::get().FindInt32( kTabName, &nTab ) == B_OK && nTab >= 0 && nTab < CountTabs() ) {
+	const int32 nTab = Settings::getInt32( kTabName, -1 );
+	if ( nTab >= 0 && nTab < CountTabs() ) {
 		BTabView::Select( nTab );
 	}
 }
@@ -89,9 +89,7 @@ void Rack::Select( int32 nIndex )
 		pPane->contentChanged();
 	}
 	// Like upstream, remember the last tab.
-	if ( Settings::get().ReplaceInt32( kTabName, nIndex ) != B_OK ) {
-		Settings::get().AddInt32( kTabName, nIndex );
-	}
+	Settings::setInt32( kTabName, nIndex );
 }
 
 void Rack::refreshInstrument()
@@ -103,6 +101,11 @@ void Rack::refreshInstrument()
 void Rack::rebuildComponents()
 {
 	m_pComponents->rebuild();
+}
+
+void Rack::syncComponents()
+{
+	m_pComponents->sync();
 }
 
 void Rack::refreshLibrary()

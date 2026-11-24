@@ -28,7 +28,13 @@
 #include <cstring>
 
 #include <Catalog.h>
+#include <GroupView.h>
+#include <LayoutBuilder.h>
+#include <MenuField.h>
+#include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <ScrollBar.h>
+#include <StringView.h>
 #include <TextView.h>
 #include <Window.h>
 
@@ -36,6 +42,46 @@
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "Controls"
+
+BView* knobColumn( Knob* pKnob, const char* sLabel )
+{
+	BStringView* pLabel = new BStringView( nullptr, sLabel );
+	BFont font( be_plain_font );
+	font.SetSize( std::max( 9.0f, be_plain_font->Size() * 0.8f ) );
+	pLabel->SetFont( &font );
+	pLabel->SetAlignment( B_ALIGN_CENTER );
+	BGroupView* pColumn = new BGroupView( B_VERTICAL, 0 );
+	BLayoutBuilder::Group<>( pColumn ).Add( pKnob, 0 ).Add( pLabel );
+	pKnob->SetExplicitAlignment( BAlignment( B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_TOP ) );
+	return pColumn;
+}
+
+BMenuField* menuField( const char* sName, const char* sLabel, const std::vector<BString>& items, uint32 what )
+{
+	BPopUpMenu* pMenu = new BPopUpMenu( sName );
+	int32 nIndex = 0;
+	for ( const BString& sItem : items ) {
+		BMessage* pMessage = new BMessage( what );
+		pMessage->AddInt32( "index", nIndex++ );
+		pMenu->AddItem( new BMenuItem( sItem, pMessage ) );
+	}
+	return new BMenuField( sName, sLabel, pMenu );
+}
+
+int32 markedIndex( BMenuField* pField )
+{
+	return pField->Menu()->IndexOf( pField->Menu()->FindMarked() );
+}
+
+void mark( BMenuField* pField, int32 nIndex )
+{
+	if ( BMenuItem* pItem = pField->Menu()->ItemAt( nIndex ) ) {
+		pItem->SetMarked( true );
+	}
+	else if ( BMenuItem* pFirst = pField->Menu()->ItemAt( 0 ) ) {
+		pFirst->SetMarked( true );
+	}
+}
 
 // ---------------------------------------------------------------------------
 // Knob

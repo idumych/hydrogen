@@ -54,12 +54,44 @@
 #include "Controls.h"
 #include "EffectWindow.h"
 #include "Settings.h"
+#include "Strings.h"
 #include "TransportBar.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "Mixer"
 
 using namespace H2Core;
+
+std::shared_ptr<Song> lockedSong()
+{
+	auto pHydrogen = Hydrogen::get_instance();
+	pHydrogen->getAudioEngine()->lock( RIGHT_HERE );
+	auto pSong = pHydrogen->getSong();
+	pHydrogen->getAudioEngine()->unlock();
+	return pSong;
+}
+
+std::shared_ptr<Instrument> lockedInstrument( int nIndex )
+{
+	auto pHydrogen = Hydrogen::get_instance();
+	pHydrogen->getAudioEngine()->lock( RIGHT_HERE );
+	auto pSong = pHydrogen->getSong();
+	auto pInstrument = pSong != nullptr && pSong->getDrumkit() != nullptr
+		? pSong->getDrumkit()->getInstruments()->get( nIndex ) : nullptr;
+	pHydrogen->getAudioEngine()->unlock();
+	return pInstrument;
+}
+
+int lockedInstrumentCount()
+{
+	auto pHydrogen = Hydrogen::get_instance();
+	pHydrogen->getAudioEngine()->lock( RIGHT_HERE );
+	auto pSong = pHydrogen->getSong();
+	const int nCount = pSong != nullptr && pSong->getDrumkit() != nullptr
+		? pSong->getDrumkit()->getInstruments()->size() : 0;
+	pHydrogen->getAudioEngine()->unlock();
+	return nCount;
+}
 
 enum : uint32 {
 	kMsgPeaks = 'MXpk',
@@ -76,11 +108,6 @@ static const float kMixerHeight = 284;
 static const float kFXWidth = 213;
 static const float kMasterWidth = 126;
 static const int kLEDCycles = 2;	// 50 ms ticks the note LED stays on
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 static float falloffSpeed()
 {
@@ -433,14 +460,7 @@ public:
 		update();
 	}
 
-	std::shared_ptr<Instrument> instrument() const
-	{
-		auto pSong = Hydrogen::get_instance()->getSong();
-		if ( pSong == nullptr || pSong->getDrumkit() == nullptr ) {
-			return nullptr;
-		}
-		return pSong->getDrumkit()->getInstruments()->get( m_nStrip );
-	}
+	std::shared_ptr<Instrument> instrument() const { return lockedInstrument( m_nStrip ); }
 
 	void update()
 	{
@@ -605,7 +625,7 @@ public:
 
 	void update()
 	{
-		auto pSong = Hydrogen::get_instance()->getSong();
+		auto pSong = lockedSong();
 		for ( int i = 0; i < MAX_FX; i++ ) {
 			std::shared_ptr<LadspaFX> pFX;
 #ifdef H2CORE_HAVE_LADSPA
@@ -718,7 +738,7 @@ public:
 
 	void update()
 	{
-		auto pSong = Hydrogen::get_instance()->getSong();
+		auto pSong = lockedSong();
 		auto pPref = Preferences::get_instance();
 		if ( pSong != nullptr ) {
 			m_pFader->setValue( pSong->getVolume() );
@@ -831,9 +851,7 @@ MixerWindow::~MixerWindow()
 
 void MixerWindow::rebuild()
 {
-	auto pSong = Hydrogen::get_instance()->getSong();
-	const int nInstruments = pSong != nullptr && pSong->getDrumkit() != nullptr
-		? pSong->getDrumkit()->getInstruments()->size() : 0;
+	const int nInstruments = lockedInstrumentCount();
 	if ( nInstruments != (int) m_strips.size() ) {
 		for ( MixerStrip* pStrip : m_strips ) {
 			pStrip->RemoveSelf();
@@ -891,8 +909,7 @@ bool MixerWindow::QuitRequested()
 void MixerWindow::saveSettings()
 {
 	Settings::setFrame( kFrameName, Frame() );
-	Settings::get().RemoveName( kShownName );
-	Settings::get().AddBool( kShownName, ! IsHidden() );
+	Settings::setBool( kShownName, ! IsHidden() );
 }
 
 void MixerWindow::MessageReceived( BMessage* pMessage )
@@ -902,13 +919,8 @@ void MixerWindow::MessageReceived( BMessage* pMessage )
 	pMessage->FindInt32( "strip", &nStrip );
 	float fValue = 0;
 	pMessage->FindFloat( "value", &fValue );
-	auto pSong = pHydrogen->getSong();
-	auto pStripInstrument = [&]() -> std::shared_ptr<Instrument> {
-		if ( pSong == nullptr || pSong->getDrumkit() == nullptr ) {
-			return nullptr;
-		}
-		return pSong->getDrumkit()->getInstruments()->get( nStrip );
-	};
+	auto pSong = lockedSong();
+	auto pStripInstrument = [&]() { return lockedInstrument( nStrip ); };
 
 	switch ( pMessage->what ) {
 	case kMsgPeaks:

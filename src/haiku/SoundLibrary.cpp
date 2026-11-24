@@ -23,6 +23,7 @@
 #include "SoundLibrary.h"
 
 #include <algorithm>
+#include <vector>
 
 #include <Button.h>
 #include <Catalog.h>
@@ -50,6 +51,7 @@
 
 #include "Messages.h"
 #include "SongActions.h"
+#include "Strings.h"
 #include "UndoStack.h"
 
 #undef B_TRANSLATION_CONTEXT
@@ -63,11 +65,6 @@ enum : uint32 {
 	kMsgSelect = 'SLsl',
 	kMsgInvoke = 'SLiv',
 };
-
-static BString toBString( const QString& s )
-{
-	return BString( s.toUtf8().constData() );
-}
 
 /** One line of a library list: a group heading, an artifact or (under a
  * drumkit) one of its instruments. */
@@ -137,7 +134,15 @@ public:
 	void fill( const std::vector<std::shared_ptr<SoundLibraryInfo>>& infos, LibraryItem::Kind kind,
 			   const BString& sFilter )
 	{
+		// MakeEmpty() doesn't delete the items, and deselects them first.
+		std::vector<BListItem*> old;
+		for ( int32 i = 0; i < FullListCountItems(); i++ ) {
+			old.push_back( FullListItemAt( i ) );
+		}
 		MakeEmpty();
+		for ( BListItem* pItem : old ) {
+			delete pItem;
+		}
 		struct Group { const char* sName; std::vector<std::shared_ptr<SoundLibraryInfo>> infos; };
 		Group groups[] = { { B_TRANSLATE( "Session" ), {} }, { B_TRANSLATE( "Custom" ), {} },
 						   { B_TRANSLATE( "User" ), {} }, { B_TRANSLATE( "System" ), {} } };

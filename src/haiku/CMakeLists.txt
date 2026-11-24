@@ -25,6 +25,16 @@ target_link_libraries(h2miditest
 )
 add_dependencies(h2miditest hydrogen-core-${VERSION})
 
+# The GUI's undo commands, checked headless (build-hpkg.sh runs it).
+add_executable(h2undotest tools/h2undotest.cpp PatternActions.cpp SongActions.cpp UndoStack.cpp)
+set_property(TARGET h2undotest PROPERTY CXX_STANDARD 17)
+target_link_libraries(h2undotest
+    hydrogen-core-${VERSION}
+    Qt${QT_VERSION_MAJOR}::Core
+    be localestub
+)
+add_dependencies(h2undotest hydrogen-core-${VERSION})
+
 add_executable(h2midisend tools/h2midisend.cpp)
 target_link_libraries(h2midisend ${MIDIKIT_LIBRARIES} be)
 

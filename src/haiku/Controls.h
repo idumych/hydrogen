@@ -24,17 +24,32 @@
 #define HAIKU_CONTROLS_H
 
 #include <functional>
+#include <vector>
 
 #include <Control.h>
 #include <String.h>
 
 #include "MidiLearn.h"
 
+class BMenuField;
+
 #if __has_include(<Spinner.h>)
 #	include <Spinner.h>
 #else
 #	include <private/interface/Spinner.h>
 #endif
+
+class Knob;
+
+/** @a pKnob above a small centred @a sLabel. */
+BView* knobColumn( Knob* pKnob, const char* sLabel );
+
+/** A pop-up menu field whose items send @a what with their "index". */
+BMenuField* menuField( const char* sName, const char* sLabel, const std::vector<BString>& items, uint32 what );
+/** The index of the marked item, or -1. */
+int32 markedIndex( BMenuField* pField );
+/** Marks item @a nIndex, or the first one if there is no such item. */
+void mark( BMenuField* pField, int32 nIndex );
 
 /** Upstream's Rotary: a 44×26 knob. Drag up or down (100 px is the
  * whole range), turn the wheel, or use the arrow keys; double-click

@@ -28,6 +28,8 @@
 
 #include <String.h>
 
+class BLooper;
+
 /** One undoable edit. redo() is also what performs it the first time. */
 class UndoCommand
 {
@@ -79,6 +81,11 @@ class UndoStack
 public:
 	static UndoStack& get();
 
+	/** The main window. Commands edit the song its views draw, so they
+	 * run on its thread: push() from another window's thread hands the
+	 * command over and waits until it ran. */
+	void setOwner( BLooper* pOwner ) { m_pOwner = pOwner; }
+
 	/** Performs @a pCommand and records it, dropping anything that was
 	 * undone before. */
 	void push( std::unique_ptr<UndoCommand> pCommand );
@@ -98,6 +105,7 @@ private:
 	UndoStack() = default;
 
 	static constexpr size_t kLimit = 200;
+	BLooper* m_pOwner = nullptr;
 	std::vector<std::unique_ptr<UndoCommand>> m_commands;
 	/** Number of commands currently applied. */
 	size_t m_nIndex = 0;

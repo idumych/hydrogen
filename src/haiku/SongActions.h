@@ -35,6 +35,8 @@
 namespace H2Core {
 	class Drumkit;
 	class Instrument;
+	class Pattern;
+	class Song;
 };
 
 #include "UndoStack.h"
@@ -54,6 +56,8 @@ namespace SongActions
 	std::unique_ptr<UndoCommand> duplicatePattern( int nRow );
 	/** Removes pattern @a nRow and its cells. */
 	std::unique_ptr<UndoCommand> deletePattern( int nRow );
+	/** Renames pattern @a nRow; undo and redo follow the pattern if
+	 * rows move. */
 	std::unique_ptr<UndoCommand> renamePattern( int nRow, const BString& sName );
 	/** Removes every cell of the arrangement. */
 	std::unique_ptr<UndoCommand> clearSequence();
@@ -69,14 +73,15 @@ namespace SongActions
 	 * instrument which just got one take it over, as upstream does, so
 	 * switching kits later maps them by type. */
 	std::unique_ptr<UndoCommand> editDrumkit( std::shared_ptr<H2Core::Drumkit> pNew, const char* sName );
-	/** Renames instrument @a nInstrument (SE_replaceInstrumentAction). */
-	std::unique_ptr<UndoCommand> renameInstrument( int nInstrument, const BString& sName );
+	/** Renames the instrument with id @a nId. */
+	std::unique_ptr<UndoCommand> renameInstrument( int nId, const BString& sName );
 	/** Replaces an instrument by an edited copy (upstream's
 	 * SE_replaceInstrumentAction): the component editor's structural edits. */
 	std::unique_ptr<UndoCommand> replaceInstrument( std::shared_ptr<H2Core::Instrument> pNew,
 													std::shared_ptr<H2Core::Instrument> pOld,
 													const char* sName );
-	/** Renames component @a nComponent of the selected instrument. */
+	/** Renames component @a nComponent of the selected instrument (undo
+	 * and redo stay with that instrument). */
 	std::unique_ptr<UndoCommand> renameComponent( int nComponent, const BString& sOld,
 												  const BString& sNew );
 	/** What the properties window edits, for songs and patterns alike. */
@@ -89,9 +94,14 @@ namespace SongActions
 	};
 	Properties songProperties();
 	Properties patternProperties( int nPattern );
-	/** Upstream's SE_modifySongPropertiesAction / SE_modifyPatternPropertiesAction. */
-	std::unique_ptr<UndoCommand> setSongProperties( const Properties& properties );
-	std::unique_ptr<UndoCommand> setPatternProperties( int nPattern, const Properties& properties );
+	/** Upstream's SE_modifySongPropertiesAction / SE_modifyPatternPropertiesAction:
+	 * for @a pSong and its @a pPattern, which do nothing once another
+	 * song is open or the pattern is gone. */
+	std::unique_ptr<UndoCommand> setSongProperties( std::shared_ptr<H2Core::Song> pSong,
+													const Properties& properties );
+	std::unique_ptr<UndoCommand> setPatternProperties( std::shared_ptr<H2Core::Song> pSong,
+													   std::shared_ptr<H2Core::Pattern> pPattern,
+													   const Properties& properties );
 	/** Appends the pattern file at @a sPath to the song (SE_insertPatternAction). */
 	std::unique_ptr<UndoCommand> appendPattern( const BString& sPath );
 };
