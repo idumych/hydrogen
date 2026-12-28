@@ -19,6 +19,8 @@ and install it on Haiku R1/beta6 or later:
 
     pkgman install ./hydrogen-2.0.0-1-x86_64.hpkg
 
+On Renku OS, Hydrogen is also in [Spritz Depot](https://spritzdepot.desktoponfire.com/app/io.github.idumych.hydrogen), which installs it and follows new releases.
+
 pkgman pulls in Qt 5 (for the engine's core libraries), libsndfile and
 libarchive from HaikuPorts. On a fresh system that's about 40 packages,
 because HaikuPorts' Qt 5 package brings GStreamer and FFmpeg with it. The
